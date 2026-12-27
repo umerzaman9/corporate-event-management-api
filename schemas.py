@@ -1,9 +1,16 @@
 """Pydantic schemas for request validation and API responses."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
 # Surrounding spaces are stripped first, so "   " counts as empty.
 ShortText = Annotated[
@@ -39,3 +46,28 @@ class EventResponse(EventBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+
+
+class RegistrationCreate(BaseModel):
+    """Request body for registering an employee."""
+
+    employee_name: ShortText = Field(examples=["Ali Khan"])
+    employee_email: EmailStr = Field(examples=["ali@acme.com"])
+
+    @field_validator("employee_email")
+    @classmethod
+    def lowercase_email(cls, value: str) -> str:
+        """Treat emails that differ only by case as the same employee."""
+        return value.lower()
+
+
+class RegistrationResponse(BaseModel):
+    """Registration returned by the API."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    employee_name: str
+    employee_email: str
+    created_at: datetime
