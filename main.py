@@ -4,11 +4,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Path, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Path, Request, status
 from fastapi.responses import JSONResponse
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import services
+from auth import create_access_token, get_current_user
 from db import Base, engine, get_db
 from schemas import (
     EventCreate,
@@ -16,7 +18,11 @@ from schemas import (
     EventUpdate,
     RegistrationCreate,
     RegistrationResponse,
+    Token,
+    UserCreate,
+    UserResponse,
 )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -33,6 +39,9 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
 # The upper limit matches PostgreSQL's integer type.
 RecordId = Annotated[int, Path(gt=0, le=2_147_483_647)]
 NOT_FOUND = {404: {"description": "Record not found"}}
+UNAUTHORIZED = {401: {"description": "Missing or invalid token"}}
+# Add to a route to require a valid token.
+PROTECTED = [Depends(get_current_user)]
 
 
 @app.exception_handler(services.NotFoundError)
@@ -43,10 +52,54 @@ async def not_found_handler(
     return JSONResponse(status_code=404, content={"detail": str(exc)})
 
 
+@app.exception_handler(services.ConflictError)
+async def conflict_handler(
+    request: Request, exc: services.ConflictError
+) -> JSONResponse:
+    """Turn a ConflictError into a 409 response."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.post(
+    "/auth/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={409: {"description": "Username taken"}},
+    tags=["Auth"],
+    summary="Create an account",
+)
+async def register_user(data: UserCreate, db: DbSession):
+    """Create a new account."""
+    return await services.create_user(db, data)
+
+
+@app.post(
+    "/auth/token",
+    response_model=Token,
+    responses={401: {"description": "Wrong username or password"}},
+    tags=["Auth"],
+    summary="Log in",
+)
+async def login(
+    form: Annotated[OAuth2PasswordRequestForm, Depends()], db: DbSession
+):
+    """Exchange a username and password for an access token."""
+    user = await services.authenticate(db, form.username, form.password)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return Token(access_token=create_access_token(user.id))
+
+
 @app.post(
     "/events",
     response_model=EventResponse,
     status_code=status.HTTP_201_CREATED,
+    responses=UNAUTHORIZED,
+    dependencies=PROTECTED,
     tags=["Events"],
     summary="Create an event",
 )
@@ -81,7 +134,12 @@ async def get_event(event_id: RecordId, db: DbSession):
 @app.put(
     "/events/{event_id}",
     response_model=EventResponse,
-    responses={**NOT_FOUND, 409: {"description": "Capacity below registrations"}},
+    responses={
+        **NOT_FOUND,
+        **UNAUTHORIZED,
+        409: {"description": "Capacity below registrations"},
+    },
+    dependencies=PROTECTED,
     tags=["Events"],
     summary="Update an event",
 )
@@ -93,19 +151,14 @@ async def update_event(event_id: RecordId, data: EventUpdate, db: DbSession):
 @app.delete(
     "/events/{event_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=NOT_FOUND,
+    responses={**NOT_FOUND, **UNAUTHORIZED},
+    dependencies=PROTECTED,
     tags=["Events"],
     summary="Delete an event",
 )
 async def delete_event(event_id: RecordId, db: DbSession):
     """Delete an event by ID."""
     await services.delete_event(db, event_id)
-@app.exception_handler(services.ConflictError)
-async def conflict_handler(
-    request: Request, exc: services.ConflictError
-) -> JSONResponse:
-    """Turn a ConflictError into a 409 response."""
-    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.post(
