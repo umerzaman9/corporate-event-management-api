@@ -16,6 +16,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 from db import Base
 
 
+class User(Base):
+    """An account that can manage events."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True)
+    # Only the hash is stored, never the plain password.
+    password_hash: Mapped[str] = mapped_column(String(255))
+
+
 class Event(Base):
     """A company event that employees can register for."""
 
