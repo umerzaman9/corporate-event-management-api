@@ -10,8 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import services
 from db import Base, engine, get_db
-from schemas import EventCreate, EventResponse, EventUpdate
-
+from schemas import (
+    EventCreate,
+    EventResponse,
+    EventUpdate,
+    RegistrationCreate,
+    RegistrationResponse,
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -76,7 +81,7 @@ async def get_event(event_id: RecordId, db: DbSession):
 @app.put(
     "/events/{event_id}",
     response_model=EventResponse,
-    responses=NOT_FOUND,
+    responses={**NOT_FOUND, 409: {"description": "Capacity below registrations"}},
     tags=["Events"],
     summary="Update an event",
 )
@@ -95,3 +100,46 @@ async def update_event(event_id: RecordId, data: EventUpdate, db: DbSession):
 async def delete_event(event_id: RecordId, db: DbSession):
     """Delete an event by ID."""
     await services.delete_event(db, event_id)
+@app.exception_handler(services.ConflictError)
+async def conflict_handler(
+    request: Request, exc: services.ConflictError
+) -> JSONResponse:
+    """Turn a ConflictError into a 409 response."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.post(
+    "/events/{event_id}/registrations",
+    response_model=RegistrationResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={**NOT_FOUND, 409: {"description": "Duplicate or event full"}},
+    tags=["Registrations"],
+    summary="Register for an event",
+)
+async def register(event_id: RecordId, data: RegistrationCreate, db: DbSession):
+    """Register an employee for an event."""
+    return await services.register(db, event_id, data)
+
+
+@app.get(
+    "/events/{event_id}/registrations",
+    response_model=list[RegistrationResponse],
+    responses=NOT_FOUND,
+    tags=["Registrations"],
+    summary="List registrations",
+)
+async def list_registrations(event_id: RecordId, db: DbSession):
+    """Return all registrations for an event."""
+    return await services.list_registrations(db, event_id)
+
+
+@app.delete(
+    "/registrations/{registration_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=NOT_FOUND,
+    tags=["Registrations"],
+    summary="Cancel a registration",
+)
+async def cancel_registration(registration_id: RecordId, db: DbSession):
+    """Cancel a registration by ID."""
+    await services.cancel_registration(db, registration_id)
