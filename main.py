@@ -2,9 +2,10 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +39,9 @@ app = FastAPI(title="Corporate Event Management API", lifespan=lifespan)
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 # The upper limit matches PostgreSQL's integer type.
 RecordId = Annotated[int, Path(gt=0, le=2_147_483_647)]
+# Pagination limits shared by all list endpoints.
+Skip = Annotated[int, Query(ge=0, le=2_147_483_647, description="Records to skip")]
+Limit = Annotated[int, Query(ge=1, le=100, description="Maximum records to return")]
 NOT_FOUND = {404: {"description": "Record not found"}}
 UNAUTHORIZED = {401: {"description": "Missing or invalid token"}}
 # Add to a route to require a valid token.
@@ -114,9 +118,19 @@ async def create_event(data: EventCreate, db: DbSession):
     tags=["Events"],
     summary="List events",
 )
-async def list_events(db: DbSession):
-    """Return all events."""
-    return await services.list_events(db)
+async def list_events(
+    db: DbSession,
+    skip: Skip = 0,
+    limit: Limit = 10,
+    title: Annotated[
+        str | None, Query(max_length=200, description="Part of the title")
+    ] = None,
+    event_date: Annotated[
+        date | None, Query(alias="date", description="Exact date, YYYY-MM-DD")
+    ] = None,
+):
+    """Return events, with pagination and optional title and date filters."""
+    return await services.list_events(db, skip, limit, title, event_date)
 
 
 @app.get(
@@ -181,9 +195,11 @@ async def register(event_id: RecordId, data: RegistrationCreate, db: DbSession):
     tags=["Registrations"],
     summary="List registrations",
 )
-async def list_registrations(event_id: RecordId, db: DbSession):
-    """Return all registrations for an event."""
-    return await services.list_registrations(db, event_id)
+async def list_registrations(
+    event_id: RecordId, db: DbSession, skip: Skip = 0, limit: Limit = 10
+):
+    """Return a page of registrations for an event."""
+    return await services.list_registrations(db, event_id, skip, limit)
 
 
 @app.delete(
