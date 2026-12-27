@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -13,6 +14,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str
+    # No default on purpose: the app must not start with a guessable secret.
+    jwt_secret: str = Field(min_length=32)
+    jwt_expire_minutes: int = 30
 
 
 settings = Settings()
