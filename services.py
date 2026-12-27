@@ -1,6 +1,7 @@
 """Business logic and database operations."""
 
 from collections.abc import Sequence
+from datetime import date
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -68,9 +69,21 @@ async def create_event(db: AsyncSession, data: EventCreate) -> Event:
     return event
 
 
-async def list_events(db: AsyncSession) -> Sequence[Event]:
-    """Return all events, earliest first."""
-    result = await db.scalars(select(Event).order_by(Event.event_date, Event.id))
+async def list_events(
+    db: AsyncSession,
+    skip: int,
+    limit: int,
+    title: str | None = None,
+    event_date: date | None = None,
+) -> Sequence[Event]:
+    """Return a page of events, earliest first, with optional filters."""
+    query = select(Event).order_by(Event.event_date, Event.id)
+    if title:
+        # Case-insensitive partial match; % and _ are treated as plain text.
+        query = query.where(Event.title.icontains(title, autoescape=True))
+    if event_date:
+        query = query.where(Event.event_date == event_date)
+    result = await db.scalars(query.offset(skip).limit(limit))
     return result.all()
 
 
@@ -126,14 +139,16 @@ async def register(
 
 
 async def list_registrations(
-    db: AsyncSession, event_id: int
+    db: AsyncSession, event_id: int, skip: int, limit: int
 ) -> Sequence[Registration]:
-    """Return all registrations for an existing event."""
+    """Return a page of registrations for an existing event."""
     await get_event(db, event_id)
     result = await db.scalars(
         select(Registration)
         .where(Registration.event_id == event_id)
         .order_by(Registration.id)
+        .offset(skip)
+        .limit(limit)
     )
     return result.all()
 
