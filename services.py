@@ -3,10 +3,12 @@
 from collections.abc import Sequence
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models import Event, Registration
-from schemas import EventCreate, EventUpdate, RegistrationCreate
+from auth import password_hasher
+from models import Event, Registration, User
+from schemas import EventCreate, EventUpdate, RegistrationCreate, UserCreate
 
 
 class NotFoundError(Exception):
@@ -15,6 +17,31 @@ class NotFoundError(Exception):
 
 class ConflictError(Exception):
     """Raised when a request breaks a business rule."""
+
+
+async def create_user(db: AsyncSession, data: UserCreate) -> User:
+    """Create an account with a hashed password."""
+    user = User(
+        username=data.username, password_hash=password_hasher.hash(data.password)
+    )
+    db.add(user)
+    try:
+        await db.commit()
+    except IntegrityError as error:
+        # The unique constraint rejects a taken username.
+        await db.rollback()
+        raise ConflictError("Username is already taken") from error
+    return user
+
+
+async def authenticate(db: AsyncSession, username: str, password: str) -> User | None:
+    """Return the user if the credentials are correct, otherwise None."""
+    user = await db.scalar(
+        select(User).where(User.username == username.strip().lower())
+    )
+    if user is None or not password_hasher.verify(password, user.password_hash):
+        return None
+    return user
 
 
 async def _lock_event(db: AsyncSession, event_id: int) -> Event:
